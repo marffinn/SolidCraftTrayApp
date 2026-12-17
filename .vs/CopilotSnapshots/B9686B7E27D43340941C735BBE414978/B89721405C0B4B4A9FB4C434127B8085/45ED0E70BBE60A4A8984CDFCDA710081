@@ -1,0 +1,35 @@
+﻿using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+
+const int size = 256;
+using var bitmap = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+using var graphics = Graphics.FromImage(bitmap);
+graphics.SmoothingMode = SmoothingMode.AntiAlias;
+graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+graphics.Clear(Color.Transparent);
+
+using (var background = new SolidBrush(Color.FromArgb(255, 13, 18, 16)))
+{
+    graphics.FillEllipse(background, 9, 9, 238, 238);
+}
+using (var green = new SolidBrush(Color.FromArgb(255, 70, 190, 125)))
+{
+    graphics.FillEllipse(green, 25, 25, 206, 206);
+}
+using (var dark = new SolidBrush(Color.FromArgb(255, 13, 18, 16)))
+{
+    graphics.FillEllipse(dark, 49, 49, 158, 158);
+}
+using var font = new Font("Segoe UI Black", 96, FontStyle.Bold, GraphicsUnit.Pixel);
+using var text = new SolidBrush(Color.White);
+var format = new StringFormat
+{
+    Alignment = StringAlignment.Center,
+    LineAlignment = StringAlignment.Center
+};
+graphics.DrawString("S", font, text, new RectangleF(0, 0, size, size), format);
+
+string destination = @"C:\Users\marff\Documents\augment-projects\SolidCraftTrayApp\SolidCraftTrayApp\app.ico";
+bitmap.Save(destination, ImageFormat.Icon);
+Console.WriteLine(destination);
