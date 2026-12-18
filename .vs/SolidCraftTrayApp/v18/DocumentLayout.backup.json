@@ -1,20 +1,9 @@
 {
   "Version": 1,
-  "WorkspaceRootPath": "C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\",
+  "WorkspaceRootPath": "C:\\Users\\Tomasz\\Documents\\GitHub\\SolidCraftTrayApp\\",
   "Documents": [
     {
-      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\Installer\\Build-Installer.ps1||{3B902123-F8A7-4915-9F01-361F908088D0}",
-      "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:Installer\\Build-Installer.ps1||{3B902123-F8A7-4915-9F01-361F908088D0}"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\marff\\AppData\\Local\\Microsoft\\VisualStudio\\CopilotCli\\session-state\\Program.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{8A5E8B1F-7C8D-4D30-9E9B-9A2E3A14B1A1}|SolidCraftTrayApp\\SolidCraftTrayApp.csproj|c:\\users\\marff\\documents\\augment-projects\\solidcrafttrayapp\\solidcrafttrayapp\\mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
-      "RelativeMoniker": "D:0:0:{8A5E8B1F-7C8D-4D30-9E9B-9A2E3A14B1A1}|SolidCraftTrayApp\\SolidCraftTrayApp.csproj|solutionrelative:solidcrafttrayapp\\mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
-    },
-    {
-      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\.gitignore||{3B902123-F8A7-4915-9F01-361F908088D0}",
+      "AbsoluteMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|C:\\Users\\Tomasz\\Documents\\GitHub\\SolidCraftTrayApp\\.gitignore||{3B902123-F8A7-4915-9F01-361F908088D0}",
       "RelativeMoniker": "D:0:0:{A2FE74E1-B743-11D0-AE1A-00A0C90FFFC3}|\u003CMiscFiles\u003E|solutionrelative:.gitignore||{3B902123-F8A7-4915-9F01-361F908088D0}"
     }
   ],
@@ -25,63 +14,21 @@
       "DocumentGroups": [
         {
           "DockedWidth": 200,
-          "SelectedChildIndex": 1,
+          "SelectedChildIndex": 0,
           "Children": [
             {
               "$type": "Document",
-              "DocumentIndex": 3,
+              "DocumentIndex": 0,
               "Title": ".gitignore",
-              "DocumentMoniker": "C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\.gitignore",
+              "DocumentMoniker": "C:\\Users\\Tomasz\\Documents\\GitHub\\SolidCraftTrayApp\\.gitignore",
               "RelativeDocumentMoniker": ".gitignore",
-              "ToolTip": "C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\.gitignore",
+              "ToolTip": "C:\\Users\\Tomasz\\Documents\\GitHub\\SolidCraftTrayApp\\.gitignore",
               "RelativeToolTip": ".gitignore",
-              "ViewState": "AgIAAAQAAAAAAAAAAABBwAUAAAAAAAAAAAAAAA==",
+              "ViewState": "AgIAAAAAAAAAAAAAAAAAAAUAAAAAAAAAAAAAAA==",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001001|",
               "WhenOpened": "2026-12-17T19:56:58.283Z",
               "EditorCaption": "",
               "OwnerCaption": "%3"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 0,
-              "Title": "Build-Installer.ps1",
-              "DocumentMoniker": "C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\Installer\\Build-Installer.ps1",
-              "RelativeDocumentMoniker": "Installer\\Build-Installer.ps1",
-              "ToolTip": "C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\Installer\\Build-Installer.ps1",
-              "RelativeToolTip": "Installer\\Build-Installer.ps1",
-              "ViewState": "AgIAAAwAAAAAAAAAAAAAACQAAAAAAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.001001|",
-              "WhenOpened": "2026-12-17T19:54:25.842Z",
-              "EditorCaption": "",
-              "OwnerCaption": "%3"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 1,
-              "Title": "Program.cs",
-              "DocumentMoniker": "C:\\Users\\marff\\AppData\\Local\\Microsoft\\VisualStudio\\CopilotCli\\session-state\\Program.cs",
-              "RelativeDocumentMoniker": "..\\..\\..\\AppData\\Local\\Microsoft\\VisualStudio\\CopilotCli\\session-state\\Program.cs",
-              "ToolTip": "C:\\Users\\marff\\AppData\\Local\\Microsoft\\VisualStudio\\CopilotCli\\session-state\\Program.cs",
-              "RelativeToolTip": "..\\..\\..\\AppData\\Local\\Microsoft\\VisualStudio\\CopilotCli\\session-state\\Program.cs",
-              "ViewState": "AgIAABIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-17T19:39:45.97Z",
-              "EditorCaption": "",
-              "OwnerCaption": "%3"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 2,
-              "Title": "MainForm.cs",
-              "DocumentMoniker": "C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\SolidCraftTrayApp\\MainForm.cs",
-              "RelativeDocumentMoniker": "SolidCraftTrayApp\\MainForm.cs",
-              "ToolTip": "C:\\Users\\marff\\Documents\\augment-projects\\SolidCraftTrayApp\\SolidCraftTrayApp\\MainForm.cs",
-              "RelativeToolTip": "SolidCraftTrayApp\\MainForm.cs",
-              "ViewState": "AgIAAIYAAAAAAAAAAAAowNIAAAAzAAAAAAAAAA==",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-12-17T19:05:37.885Z",
-              "EditorCaption": "",
-              "OwnerCaption": "%2"
             }
           ]
         }
