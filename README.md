@@ -1,90 +1,74 @@
-# SolidCraft Auto-Push Tray App
+# SolidCraft Auto-Sync Tray App
 
-SolidCraft Auto-Push is a small Windows system-tray companion for SolidCraft projects. It watches a selected local Git repository for changes to `.sc` and `.solidcraft` design files, creates a timestamped Git commit, and pushes the commit to the repository's configured `origin` remote. A compact dashboard shows watcher status, recent activity, and push progress.
+A small Windows notification-area companion for Git repositories. It watches a selected local repository and its subfolders, creates timestamped commits for file changes, and pushes those commits to the configured remote. It waits for repository files to be stable and available before committing or synchronizing. Incoming GitHub changes are detected without changing the working tree; the app asks before pulling them.
 
-The app is a Windows Forms application targeting .NET 8. Its Git watcher is a bundled PowerShell script, so the app does not need to keep a console window open while it runs.
+The app is a Windows Forms application targeting .NET 8. The PowerShell watcher is bundled with the app and runs hidden; no console window is left open.
 
-## Screenshots
+## Features
 
-![SolidCraft Auto-Push application window](screenshot.png)
-
-![SolidCraft Auto-Push application screenshot](screenshot%202.png)
-
-## What the app does
-
-- Monitors `.sc` and `.solidcraft` files in the selected Git repository.
-- Waits for file activity to settle before staging changes, then creates a timestamped commit and pushes it to GitHub using Git's configured `origin` remote and the branch checked out when the watcher starts.
-- Retries unsuccessful pushes in the background, leaving the local commit in the repository so it can be pushed later.
-- Shows monitoring, change-detected, commit, push, completion, and error states in the dashboard and tray icon, with recent log activity and an animated progress bar.
-- Runs in the notification area. Closing the window hides it; double-click the tray icon to reopen it.
-- Can optionally start the watcher when you sign in to Windows.
-
-The watcher only stages paths ending in `.sc` or `.solidcraft`. If unrelated changes are already staged, it skips the automatic commit rather than including those staged files. Changes to matching design files are committed to the local repository, so review your repository and keep appropriate backups as you normally would. Push authentication is provided by your existing Git configuration or credential manager; the app does not ask for or store GitHub credentials.
+- Dashboard with status LED, progress indicator, and a scrollable activity/test log showing up to 500 lines.
+- Branded application icon in the executable, window, and tray; closing the dashboard hides it in the tray.
+- Optional launch at Windows sign-in, starting directly in the tray.
+- Watches all tracked and non-ignored untracked files of every file type throughout the selected repository and its subfolders, waits for file activity to settle, and creates timestamped commits.
+- Pushes local commits to the configured `origin` remote after files have been stable, clean, and available. Failed pushes are retried.
+- Checks for incoming commits only while the repository is idle. When updates are available, the app always asks whether to pull. A pull is only applied after approval and only when Git can fast-forward safely; local-ahead or diverged history requires manual reconciliation.
+- Files excluded by `.gitignore` or Git's global exclude rules are not included. Empty folders are not tracked by Git.
+- If changes are already staged before the watcher creates its commit, it skips the automatic commit rather than mixing your staged work into its own commit.
+- Uses the user's existing Git / Git Credential Manager authentication. No GitHub token or password is embedded or stored by the app.
 
 ## Requirements
 
-- Windows 10 or later (the app targets `net8.0-windows`).
+- Windows 10 or later.
 - Git for Windows installed and available on `PATH`.
-- A local Git repository with an `origin` remote, a checked-out branch, and credentials that allow pushing to that remote.
-- For building from source: .NET 8 SDK. To build in Visual Studio, install the **.NET desktop development** workload.
-- For creating the installer: [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+- A local Git repository with an `origin` remote and a checked-out branch.
+- .NET 8 SDK and Visual Studio 2022 with the **.NET desktop development** workload to build from source.
+- Inno Setup 6 only if you want to build the installer.
 
-## Build from source
+## Build
 
-Open `SolidCraftTrayApp.sln` in Visual Studio and build the `SolidCraftTrayApp` project using the **Release** configuration. Or, from the repository root, run:
+Open `SolidCraftTrayApp.sln` in Visual Studio and build the `SolidCraftTrayApp` project using **Release**. Or run:
 
 ```powershell
 dotnet build .\SolidCraftTrayApp\SolidCraftTrayApp.csproj --configuration Release
 ```
 
-The normal build output is written beneath `SolidCraftTrayApp\bin\Release\net8.0-windows`. The project bundles `app.ico` and `Scripts\SolidCraft-AutoPush.ps1` with the app output.
+The app bundles `app.ico` and `Scripts\SolidCraft-AutoPush.ps1` into the output directory.
 
-## Create the Windows installer
+## First launch
 
-Install Inno Setup 6, then run this command from the repository root in PowerShell:
+1. Run `SolidCraftTrayApp.exe`.
+2. On first launch, choose your local Git repository using the setup prompt or Settings button.
+3. The app reads the repository's `origin` remote and current branch; it does not ask for a GitHub password or token.
+4. Click **Start** to watch all non-ignored files and synchronize after they have been idle for 10 seconds. When GitHub has incoming commits, answer the app's Yes/No prompt before any pull. Enable **Start automatically when I sign in to Windows** to launch it in the tray at sign-in.
+5. Close the dashboard to hide it in the notification area. Double-click the tray icon to reopen it. Use **Exit** in the tray menu to stop the watcher and close the app.
+
+## Synchronisation behaviour
+
+- The watcher uses Git status to detect changes anywhere in the repository, waits for file activity to settle, then stages all non-ignored changes (`git add -A -- .`) regardless of file extension. This includes additions, edits, renames, and deletions. Git-ignored files and empty folders are not synchronized.
+- Changes already staged before the watcher commits are left untouched; the watcher skips its automatic commit until you commit or unstage them.
+- The watcher waits 10 seconds after the last observed file change, checks that repository files are available and the working tree is clean, then commits/pushes. Push retries use the same idle checks.
+- It checks GitHub for incoming commits only while the repository is idle. Fetching only updates Git's remote-tracking ref; it does not change working files.
+- When incoming commits exist, the app asks **Yes/No** before pulling. If approved, it rechecks the remote and local idle state and uses `git merge --ff-only`; it never force-pushes, rebases, or overwrites local work. Declined changes remain unapplied.
+- If local history has commits that GitHub does not, a pull cannot fast-forward and is left for manual reconciliation. The app reports this in the activity log.
+- Windows cannot reliably tell whether every application has an unchanged file open. The watcher combines a 10-second no-change period, a clean Git worktree, and exclusive-access checks to avoid syncing actively written or locked files; stop the watcher while editing workflows that keep files open without locking them.
+
+## Installer
+
+Install Inno Setup 6, then run from the project root:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\Installer\Build-Installer.ps1
+powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1
 ```
 
-The script publishes a self-contained `win-x64` build (the target computer does not need the .NET runtime installed) and packages it as:
-
-```text
-artifacts\installer\SolidCraftAutoPush-Setup-1.0.0.exe
-```
-
-The installer is per-user and does not require administrator privileges. It creates a Start Menu shortcut and offers an optional desktop shortcut. It can launch the app when setup finishes. Build output, published files, and installer packages are generated under `artifacts` and are excluded from Git.
-
-## First launch and everyday use
-
-1. Launch **SolidCraft Auto-Push** from the Start Menu or the installed executable.
-2. On first launch, choose **Yes** when prompted, or click the cogwheel **Settings** button.
-3. Select the local SolidCraft Git repository. It must be a Git repository with an `origin` remote and a checked-out branch; the app reads these from Git and saves the selection.
-4. Click **Start** to run the watcher. The dashboard and tray icon show its current state. When a matching design file changes, the watcher waits for saving activity to settle, commits the design-file changes, and attempts to push them.
-5. Click **Stop** to stop watching. Close the dashboard to keep the app running in the system tray; choose **Exit** from the tray menu to close it completely.
-
-The tray menu also provides actions to open the dashboard, start or stop the watcher, change the repository, and toggle **Start with Windows**. The startup option applies to the current Windows user.
+The build script publishes a self-contained `win-x64` build and creates an installer under `artifacts\installer`. The installer is per-user and does not require administrator privileges.
 
 ## Configuration and logs
 
-User data is stored outside the installation directory, so it remains available after app updates and is not removed by uninstall:
+User data lives outside the installation directory under `%APPDATA%\SolidCraftAutoPush`:
 
-| File | Purpose |
-| --- | --- |
-| `%APPDATA%\SolidCraftAutoPush\settings.json` | Selected repository path, `origin` URL, and branch information. |
-| `%APPDATA%\SolidCraftAutoPush\autopush.log` | Watcher activity and Git operation results; the dashboard displays recent entries. |
-| `%APPDATA%\SolidCraftAutoPush\stop.requested` | Temporary signal used to stop the background watcher. |
+- `settings.json` — selected local repository, remote and branch.
+- `autopush.log` — watcher and push activity, also shown in the scrollable test log in the dashboard.
+- `stop.requested` — temporary stop signal.
+- `pull.available.json` / `pull.response.json` — temporary handshake between the watcher and app for incoming-update approval.
 
-The watcher script is bundled at `Scripts\SolidCraft-AutoPush.ps1` beside the application. Windows PowerShell is launched hidden by the app. Uninstall removes the app's **Start with Windows** registry entry, but leaves the configuration and log files in `%APPDATA%\SolidCraftAutoPush`.
-
-## Repository layout
-
-```text
-Installer/                         Inno Setup definition and installer build script
-SolidCraftTrayApp/                 Windows Forms application project
-  Scripts/SolidCraft-AutoPush.ps1  Git file watcher and auto-push logic
-  app.ico                          Application icon
-artifacts/                          Generated publish output and installer (not tracked)
-screenshot.png                      Application screenshot
-screenshot 2.png                    Additional application screenshot
-```
+These files are machine/user-specific and must not be committed or distributed. Git authentication remains in the user's own Git Credential Manager / credential store.

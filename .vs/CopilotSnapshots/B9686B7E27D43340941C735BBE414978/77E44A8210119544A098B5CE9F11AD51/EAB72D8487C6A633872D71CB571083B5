@@ -1,0 +1,72 @@
+﻿# SolidCraft Auto-Sync Tray App
+
+A small Windows notification-area companion for any project stored in Git. It continuously watches a selected local repository and all of its subfolders, commits and pushes file changes, and checks the configured GitHub remote for incoming commits.
+
+The app is a Windows Forms application targeting .NET 8. The PowerShell watcher is bundled with the app and runs hidden; no console window is left open.
+
+## Features
+
+- Compact dark dashboard with a circular activity LED, pill-shaped progress indicator and minimal activity log.
+- Windows notification-area icon and menu; closing the dashboard hides it in the tray.
+- Optional launch at Windows sign-in, starting directly in the tray.
+- Watches all tracked and non-ignored untracked files throughout the selected repository and its subfolders, waits for file activity to settle, and creates timestamped commits.
+- Pushes local repository commits to the configured `origin` remote.
+- Fetches GitHub every 60 seconds and automatically fast-forward pulls remote-only commits.
+- If local and remote histories diverge, attempts a rebase and pushes the reconciled history. If the rebase conflicts, it aborts and reports that manual attention is required.
+- Never force-pushes, hard-resets, or intentionally overwrites uncommitted working-tree changes.
+- Retries remote synchronisation after network or Git failures.
+- Uses the user's existing Git / Git Credential Manager authentication. No GitHub token or password is embedded or stored by the app.
+
+## Requirements
+
+- Windows 10 or later.
+- Git for Windows installed and available on `PATH`.
+- A local Git repository with an `origin` remote and a checked-out branch.
+- .NET 8 SDK and Visual Studio 2022 with the **.NET desktop development** workload to build from source.
+- Inno Setup 6 only if you want to build the installer.
+
+## Build
+
+Open `SolidCraftTrayApp.sln` in Visual Studio and build the `SolidCraftTrayApp` project using **Release**. Or run:
+
+```powershell
+dotnet build .\SolidCraftTrayApp\SolidCraftTrayApp.csproj --configuration Release
+```
+
+The app bundles `app.ico` and `Scripts\SolidCraft-AutoPush.ps1` into the output directory.
+
+## First launch
+
+1. Run `SolidCraftTrayApp.exe`.
+2. On first launch, choose your local Git repository using the setup prompt or Settings button.
+3. The app reads the repository's `origin` remote and current branch; it does not ask for a GitHub password or token.
+4. Click **Start** to begin watching and synchronising. Enable **Start automatically when I sign in to Windows** to launch it in the tray at sign-in.
+5. Close the dashboard to hide it in the notification area. Double-click the tray icon to reopen it. Use **Exit** in the tray menu to stop the watcher and close the app.
+
+## Synchronisation behaviour
+
+- Local changes anywhere in the repository are committed and pushed before a scheduled remote pull is attempted.
+- The watcher stages changes across the entire repository (`git add -A`). Files excluded by `.gitignore` or Git global ignore rules are not included. Empty folders are not tracked by Git. If changes are already staged before the watcher creates its commit, it skips the automatic commit rather than mixing your staged work into its own commit.
+- Remote-only changes are pulled using fast-forward-only merge.
+- Diverged histories are reconciled with `git rebase` against the fetched remote branch. A failed rebase is aborted; resolve the conflict manually before restarting sync.
+- Any other uncommitted working-tree changes defer a pull. Keep backups of important files as usual.
+
+## Installer
+
+Install Inno Setup 6, then run from the project root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1
+```
+
+The build script publishes a self-contained `win-x64` build and creates an installer under `artifacts\installer`. The installer is per-user and does not require administrator privileges.
+
+## Configuration and logs
+
+User data lives outside the installation directory under `%APPDATA%\SolidCraftAutoPush`:
+
+- `settings.json` — selected local repository, remote and branch.
+- `autopush.log` — watcher and synchronisation activity.
+- `stop.requested` — temporary stop signal.
+
+These files are machine/user-specific and must not be committed or distributed. Git authentication remains in the user's own Git Credential Manager / credential store.

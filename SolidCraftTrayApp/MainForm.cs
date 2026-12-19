@@ -11,9 +11,12 @@ public sealed class MainForm : Form
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "SolidCraftTrayApp";
+    private const int MaxLogLines = 500;
     private readonly string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SolidCraftAutoPush");
     private readonly string configPath;
     private readonly string logPath;
+    private readonly string pullAvailablePath;
+    private readonly string pullResponsePath;
     private readonly string scriptPath;
     private readonly bool startInTray;
     private readonly System.Windows.Forms.Timer refreshTimer = new() { Interval = 800 };
@@ -34,6 +37,7 @@ public sealed class MainForm : Form
     private readonly List<string> displayedLines = new();
     private Process? watcher;
     private string? lastLogText;
+    private string? lastPromptedPullHead;
     private string currentState = "Stopped";
     private Color ledColor = Color.DimGray;
     private bool allowClose;
@@ -45,6 +49,8 @@ public sealed class MainForm : Form
         startInTray = background;
         configPath = Path.Combine(appData, "settings.json");
         logPath = Path.Combine(appData, "autopush.log");
+        pullAvailablePath = Path.Combine(appData, "pull.available.json");
+        pullResponsePath = Path.Combine(appData, "pull.response.json");
         scriptPath = Path.Combine(AppContext.BaseDirectory, "Scripts", "SolidCraft-AutoPush.ps1");
         Directory.CreateDirectory(appData);
         BuildWindow();
@@ -58,28 +64,27 @@ public sealed class MainForm : Form
 
     private void BuildWindow()
     {
-        Text = "SolidCraft Auto-Push";
+        Text = "SolidCraft Auto-Sync";
         Icon = appIcon;
         StartPosition = FormStartPosition.CenterScreen;
-        // Keep the dashboard genuinely small, but allow a little resizing so
-        // every control (especially the Windows startup option) remains visible.
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = false;
         MinimizeBox = true;
-        ClientSize = new Size(380, 220);
-        MinimumSize = new Size(360, 250);
+        ClientSize = new Size(520, 390);
+        MinimumSize = new Size(500, 350);
         BackColor = Color.FromArgb(13, 18, 16);
         ForeColor = Color.FromArgb(225, 235, 230);
         Font = new Font("Segoe UI", 8.5f);
 
         var root = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6,
+            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7,
             Padding = new Padding(12, 9, 12, 9), BackColor = BackColor
         };
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 13));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
@@ -88,7 +93,7 @@ public sealed class MainForm : Form
         var header = new Panel { Dock = DockStyle.Fill, BackColor = BackColor };
         var title = new Label
         {
-            Text = "SOLIDCRAFT  /  AUTO-PUSH", AutoSize = true,
+            Text = "SOLIDCRAFT  /  AUTO-SYNC", AutoSize = true,
             Font = new Font("Segoe UI Semibold", 9.5f, FontStyle.Bold),
             ForeColor = Color.FromArgb(220, 237, 227), Location = new Point(0, 1)
         };
@@ -111,7 +116,7 @@ public sealed class MainForm : Form
         };
         statusLabel.Text = "STOPPED"; statusLabel.Location = new Point(27, 3); statusLabel.AutoSize = true;
         statusLabel.Font = new Font("Segoe UI Semibold", 9.2f, FontStyle.Bold); statusLabel.ForeColor = Color.FromArgb(229, 241, 233);
-        detailLabel.Text = "Watcher is not running"; detailLabel.Location = new Point(27, 21); detailLabel.AutoSize = true;
+        detailLabel.Text = "Sync watcher is not running"; detailLabel.Location = new Point(27, 21); detailLabel.AutoSize = true;
         detailLabel.Font = new Font("Segoe UI", 7.5f); detailLabel.ForeColor = Color.FromArgb(145, 171, 155);
         statusCard.Controls.Add(led); statusCard.Controls.Add(statusLabel); statusCard.Controls.Add(detailLabel);
         root.Controls.Add(statusCard, 0, 1);
@@ -120,12 +125,20 @@ public sealed class MainForm : Form
         progress.Margin = new Padding(1, 3, 1, 1);
         root.Controls.Add(progress, 0, 2);
 
+        var logHeader = new Label
+        {
+            Text = "ACTIVITY LOG  /  TEST OUTPUT", Dock = DockStyle.Fill, AutoSize = false,
+            ForeColor = Color.FromArgb(145, 174, 157), Font = new Font("Segoe UI Semibold", 7.5f, FontStyle.Bold),
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        root.Controls.Add(logHeader, 0, 3);
+
         logView.Dock = DockStyle.Fill; logView.ReadOnly = true;
-        logView.BackColor = BackColor; logView.ForeColor = Color.FromArgb(145, 174, 157);
-        logView.BorderStyle = BorderStyle.None; logView.Font = new Font("Segoe UI", 7.2f);
-        logView.DetectUrls = false; logView.ScrollBars = RichTextBoxScrollBars.None;
-        logView.Multiline = true; logView.WordWrap = true;
-        root.Controls.Add(logView, 0, 3);
+        logView.BackColor = Color.FromArgb(17, 24, 21); logView.ForeColor = Color.FromArgb(170, 197, 180);
+        logView.BorderStyle = BorderStyle.FixedSingle; logView.Font = new Font("Consolas", 8.5f);
+        logView.DetectUrls = false; logView.ScrollBars = RichTextBoxScrollBars.Vertical;
+        logView.Multiline = true; logView.WordWrap = false;
+        root.Controls.Add(logView, 0, 4);
 
         startupCheck.Text = "Start automatically when I sign in to Windows";
         startupCheck.AutoSize = true;
@@ -138,51 +151,20 @@ public sealed class MainForm : Form
         {
             if (!suppressStartupChange) SetStartup(startupCheck.Checked);
         };
-        root.Controls.Add(startupCheck, 0, 4);
+        root.Controls.Add(startupCheck, 0, 5);
 
         var controls = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, BackColor = BackColor, WrapContents = false, Margin = Padding.Empty };
         StyleButton(startButton, "Start", Color.FromArgb(25, 125, 75)); startButton.Width = 100; startButton.Height = 28; startButton.Click += (_, _) => StartWatcher();
         StyleButton(stopButton, "Stop", Color.FromArgb(58, 70, 64)); stopButton.Width = 92; stopButton.Height = 28; stopButton.Click += (_, _) => StopWatcher();
-        StyleButton(configureButton, "", Color.FromArgb(39, 62, 51)); configureButton.Width = 34; configureButton.Height = 28;
-        configureButton.AccessibleName = "Settings";
-        configureButton.AccessibleDescription = "Configure the SolidCraft repository";
-        configureButton.Click += (_, _) => ConfigureRepository();
-        configureButton.Paint += (_, e) => DrawSettingsCog(e.Graphics, configureButton.ClientRectangle);
-        var settingsTip = new ToolTip();
-        settingsTip.SetToolTip(configureButton, "Settings");
+        StyleButton(configureButton, "Settings", Color.FromArgb(39, 62, 51)); configureButton.Width = 100; configureButton.Height = 28; configureButton.Click += (_, _) => ConfigureRepository();
         controls.Controls.Add(startButton); controls.Controls.Add(stopButton); controls.Controls.Add(configureButton);
-        root.Controls.Add(controls, 0, 5);
+        root.Controls.Add(controls, 0, 6);
         UpdateButtons();
     }
 
     private static void StyleButton(Button button, string text, Color color)
     {
         button.Text = text; button.Width = 132; button.Height = 34; button.FlatStyle = FlatStyle.Flat; button.FlatAppearance.BorderSize = 0; button.BackColor = color; button.ForeColor = Color.White; button.Cursor = Cursors.Hand; button.Margin = new Padding(0, 2, 10, 2);
-    }
-
-    private static void DrawSettingsCog(Graphics graphics, Rectangle bounds)
-    {
-        graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var center = new PointF(bounds.Left + bounds.Width / 2f, bounds.Top + bounds.Height / 2f);
-        const float innerRadius = 6.2f;
-        const float toothRadius = 8.7f;
-        var radii = new[] { innerRadius, toothRadius, toothRadius, innerRadius };
-        var points = new PointF[32];
-        for (var tooth = 0; tooth < 8; tooth++)
-        {
-            for (var corner = 0; corner < 4; corner++)
-            {
-                var angle = (tooth * 4 + corner) * (MathF.PI / 16f) - MathF.PI / 2f;
-                points[tooth * 4 + corner] = new PointF(
-                    center.X + MathF.Cos(angle) * radii[corner],
-                    center.Y + MathF.Sin(angle) * radii[corner]);
-            }
-        }
-
-        using var gear = new SolidBrush(Color.FromArgb(205, 230, 216));
-        using var cutout = new SolidBrush(Color.FromArgb(39, 62, 51));
-        graphics.FillPolygon(gear, points);
-        graphics.FillEllipse(cutout, center.X - 3.1f, center.Y - 3.1f, 6.2f, 6.2f);
     }
 
     private void BuildTray()
@@ -198,8 +180,8 @@ public sealed class MainForm : Form
         menu.Items.Add(startupItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Exit", null, (_, _) => ExitApplication());
-        tray.Icon = (Icon)appIcon.Clone();
-        tray.Text = "SolidCraft Auto-Push";
+        tray.Icon = CreateTrayIcon(Color.LimeGreen);
+        tray.Text = "SolidCraft Auto-Sync";
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => ShowWindow();
         tray.Visible = true;
@@ -208,15 +190,18 @@ public sealed class MainForm : Form
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
-    private static Icon CreateTrayIcon(Color color)
+    private Icon CreateTrayIcon(Color color)
     {
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias; g.Clear(Color.Transparent);
-            using var outer = new SolidBrush(Color.FromArgb(35, 48, 41)); g.FillEllipse(outer, 2, 2, 28, 28);
-            using var glow = new SolidBrush(Color.FromArgb(75, color)); g.FillEllipse(glow, 5, 5, 22, 22);
-            using var core = new SolidBrush(color); g.FillEllipse(core, 9, 9, 14, 14);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Color.Transparent);
+            g.DrawIcon(appIcon, new Rectangle(0, 0, 32, 32));
+            using var outline = new SolidBrush(Color.FromArgb(13, 18, 16));
+            using var indicator = new SolidBrush(color);
+            g.FillEllipse(outline, 19, 19, 13, 13);
+            g.FillEllipse(indicator, 21, 21, 9, 9);
         }
         IntPtr handle = bmp.GetHicon();
         try { return (Icon)Icon.FromHandle(handle).Clone(); }
@@ -255,14 +240,14 @@ public sealed class MainForm : Form
 
     private void ShowSetupMessage()
     {
-        var answer = MessageBox.Show(this, "SolidCraft Auto-Push has not been configured yet. Select your local SolidCraft Git repository now?", "First-time setup", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        var answer = MessageBox.Show(this, "SolidCraft Auto-Sync has not been configured yet. Select your local Git repository now?", "First-time setup", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
         if (answer == DialogResult.Yes) ConfigureRepository();
     }
 
     private void ConfigureRepository()
     {
         if (watcher is { HasExited: false }) StopWatcher();
-        using var dialog = new FolderBrowserDialog { Description = "Select your local SolidCraft Git repository", UseDescriptionForTitle = true };
+        using var dialog = new FolderBrowserDialog { Description = "Select your local Git repository", UseDescriptionForTitle = true };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         string repo = dialog.SelectedPath;
         var top = RunGit(repo, "rev-parse --show-toplevel");
@@ -325,7 +310,7 @@ public sealed class MainForm : Form
                     BeginInvoke(new Action(() =>
                     {
                         if (IsDisposed) return;
-                        if (currentState is not "Push / script error" and not "Attention needed")
+                        if (currentState is not "Push error" and not "Attention needed")
                             SetState("Stopped", "Watcher process has exited", Color.DimGray);
                         UpdateButtons();
                     }));
@@ -361,55 +346,128 @@ public sealed class MainForm : Form
                 string content = File.ReadAllText(logPath);
                 if (content != lastLogText)
                 {
+                    bool logWasReplaced = lastLogText is null || !content.StartsWith(lastLogText, StringComparison.Ordinal);
+                    string addedText = logWasReplaced ? content : content[lastLogText!.Length..];
+                    var lines = addedText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
                     lastLogText = content;
-                    var lines = content.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-                    var recentLines = lines.Skip(Math.Max(0, lines.Length - 3)).ToArray();
+                    if (logWasReplaced)
+                    {
+                        displayedLines.Clear();
+                        logView.Clear();
+                        AppendLogLines(content.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries).TakeLast(MaxLogLines));
+                    }
+                    else
+                    {
+                        AppendLogLines(lines);
+                    }
                     foreach (var line in lines) InterpretLogLine(line);
-                    logView.SuspendLayout(); logView.Clear();
-                    foreach (var line in recentLines) logView.AppendText(CompactLogLine(line) + Environment.NewLine);
-                    logView.ResumeLayout();
                 }
             }
             catch { }
         }
-        if (watcher is { HasExited: false } && currentState is "Starting" or "Stopped") SetState("Monitoring", "Watching .sc and .solidcraft files", Color.LimeGreen);
-        if (watcher is { HasExited: false } && currentState == "Push complete" && DateTime.UtcNow - stateChangedAt > TimeSpan.FromSeconds(5))
-            SetState("Monitoring", "Watching .sc and .solidcraft files", Color.LimeGreen);
+        if (watcher is { HasExited: false } && currentState is "Starting" or "Stopped") SetState("Monitoring", "Watching all non-ignored files; waiting for idle before sync", Color.LimeGreen);
+        if (watcher is { HasExited: false } && currentState is "Push complete" or "Pull complete" && DateTime.UtcNow - stateChangedAt > TimeSpan.FromSeconds(5))
+            SetState("Monitoring", "Watching files; incoming GitHub changes require your approval", Color.LimeGreen);
+        CheckForPullApproval();
         UpdateButtons();
     }
 
-    private static string CompactLogLine(string line)
+    private void AppendLogLines(IEnumerable<string> lines)
     {
-        int close = line.IndexOf(']');
-        string body = close >= 0 && close + 1 < line.Length ? line[(close + 1)..].Trim() : line.Trim();
-        if (body.Length > 43) body = body[..40] + "…";
-        return body;
+        foreach (var line in lines)
+        {
+            displayedLines.Add(line);
+            logView.AppendText(line + Environment.NewLine);
+            if (displayedLines.Count > MaxLogLines)
+            {
+                displayedLines.RemoveAt(0);
+                logView.Lines = displayedLines.ToArray();
+            }
+        }
+        logView.SelectionStart = logView.TextLength;
+        logView.ScrollToCaret();
+    }
+
+    private void CheckForPullApproval()
+    {
+        if (watcher is not { HasExited: false } || !File.Exists(pullAvailablePath)) return;
+
+        PullRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<PullRequest>(File.ReadAllText(pullAvailablePath));
+        }
+        catch (IOException)
+        {
+            return;
+        }
+        catch (JsonException ex)
+        {
+            SetState("Pull request error", ex.Message, Color.OrangeRed);
+            return;
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(request.RemoteHead) || request.RemoteHead == lastPromptedPullHead) return;
+
+        if (!Visible) ShowWindow();
+        var answer = MessageBox.Show(
+            this,
+            $"GitHub has {request.IncomingCount} incoming commit(s) for {request.RemoteName}/{request.Branch}.\n\nPull these changes into the local repository now? The pull will only proceed when files are idle and Git can apply it as a fast-forward.",
+            "Incoming GitHub changes",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+
+        try
+        {
+            string temporaryPath = pullResponsePath + ".tmp";
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(new PullResponse
+            {
+                RemoteHead = request.RemoteHead,
+                Approved = answer == DialogResult.Yes
+            }));
+            File.Move(temporaryPath, pullResponsePath, true);
+            lastPromptedPullHead = request.RemoteHead;
+            SetState(answer == DialogResult.Yes ? "Pull approved" : "Pull declined",
+                answer == DialogResult.Yes ? "Waiting for a safe, idle fast-forward" : "No GitHub changes were applied",
+                answer == DialogResult.Yes ? Color.DeepSkyBlue : Color.DimGray);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, "Could not save your pull decision. No remote changes were applied.\n\n" + ex.Message,
+                "Pull decision", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void InterpretLogLine(string line)
     {
         string s = line.ToLowerInvariant();
-        if (s.Contains("push successful")) SetState("Push complete", line[(line.IndexOf(']') + 1)..].Trim(), Color.LimeGreen);
-        else if (s.Contains("push attempt") || s.Contains("push retry failed") || s.Contains("background push retry failed") || s.Contains("error:")) SetState("Push / script error", line[(line.IndexOf(']') + 1)..].Trim(), Color.OrangeRed);
-        else if (s.Contains("pushing commit") || s.Contains("retrying github push")) SetState("Pushing to GitHub", "Sending commit to the remote repository…", Color.DeepSkyBlue);
-        else if (s.Contains("file change detected")) SetState("Change detected", "SolidCraft file changed; waiting for save activity to settle", Color.Gold);
-        else if (s.Contains("committed solidcraft")) SetState("Commit created", "Local commit created — preparing GitHub push", Color.DeepSkyBlue);
-        else if (s.Contains("watching .sc")) SetState("Monitoring", "Watching .sc and .solidcraft files", Color.LimeGreen);
-        else if (s.Contains("started.")) SetState("Starting", "Watcher process started", Color.Gold);
-        else if (s.Contains("stopped.")) SetState("Stopped", "Watcher stopped", Color.DimGray);
-        else if (s.Contains("staging failed") || s.Contains("commit failed") || s.Contains("skipped automatic")) SetState("Attention needed", line[(line.IndexOf(']') + 1)..].Trim(), Color.Orange);
+        string message = line.Contains(']') ? line[(line.IndexOf(']') + 1)..].Trim() : line;
+        if (s.Contains("pull successful")) SetState("Pull complete", message, Color.LimeGreen);
+        else if (s.Contains("pull declined by user")) SetState("Pull declined", message, Color.DimGray);
+        else if (s.Contains("pull could not be applied safely")) SetState("Pull needs attention", message, Color.Orange);
+        else if (s.Contains("pulling approved updates")) SetState("Pulling from GitHub", message, Color.DeepSkyBlue);
+        else if (s.Contains("push successful")) SetState("Push complete", message, Color.LimeGreen);
+        else if (s.Contains("push attempt") || s.Contains("push failed") || s.Contains("error:")) SetState("Push error", message, Color.OrangeRed);
+        else if (s.Contains("pushing commit") || s.Contains("pushing local commits")) SetState("Pushing to GitHub", message, Color.DeepSkyBlue);
+        else if (s.Contains("diverged") || s.Contains("attention") || s.Contains("deferred") || s.Contains("staging failed") || s.Contains("commit failed") || s.Contains("skipped automatic")) SetState("Attention needed", message, Color.Orange);
+        else if (s.Contains("repository file change detected")) SetState("Change detected", "Repository file changed; waiting for file activity to settle", Color.Gold);
+        else if (s.Contains("committed repository")) SetState("Commit created", "Local commit created — preparing GitHub push", Color.DeepSkyBlue);
+        else if (s.Contains("remote updates available")) SetState("Pull approval required", message, Color.Gold);
+        else if (s.Contains("watching all non-ignored files")) SetState("Monitoring", "Watching all non-ignored repository files; remote pulls are disabled", Color.LimeGreen);
+        else if (s.Contains("auto-push started")) SetState("Starting", "Starting local file monitoring (push only)", Color.Gold);
+        else if (s.Contains("auto-push stopped")) SetState("Stopped", "Auto-push watcher stopped", Color.DimGray);
     }
 
     private void SetState(string state, string detail, Color color)
     {
         currentState = state; stateChangedAt = DateTime.UtcNow; ledColor = color; led.Invalidate(); statusLabel.Text = state.ToUpperInvariant(); detailLabel.Text = detail;
-        int progressValue = state switch
+        progress.Value = state switch
         {
             "Change detected" => 22, "Commit created" => 48, "Pushing to GitHub" => 78,
-            "Push complete" => 100, "Monitoring" => 0, "Starting" => 12, _ => 0
+            "Pulling from GitHub" => 78, "Push complete" => 100, "Pull complete" => 100,
+            "Monitoring" => 0, "Starting" => 12, _ => 0
         };
-        bool isProcessing = state is "Change detected" or "Commit created" or "Pushing to GitHub";
-        progress.SetProgress(progressValue, color, isProcessing);
+        progress.FillColor = color;
         tray.Text = "SolidCraft: " + state;
         var old = tray.Icon; tray.Icon = CreateTrayIcon(color); old?.Dispose();
     }
@@ -452,7 +510,7 @@ public sealed class MainForm : Form
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
-        if (!allowClose && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; HideToTray(); tray.ShowBalloonTip(1800, "SolidCraft Auto-Push", "Still running in the system tray.", ToolTipIcon.Info); }
+        if (!allowClose && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; HideToTray(); tray.ShowBalloonTip(1800, "SolidCraft Auto-Sync", "Still running in the system tray.", ToolTipIcon.Info); }
     }
 
     private void ExitApplication()
@@ -468,38 +526,9 @@ public sealed class MainForm : Form
 
     private sealed class ProgressPill : Control
     {
-        private readonly System.Windows.Forms.Timer animationTimer = new() { Interval = 40 };
-        private int animationOffset;
-        private bool isAnimating;
-
-        public int Value { get; private set; }
-        public Color FillColor { get; private set; } = Color.LimeGreen;
-
-        public ProgressPill()
-        {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-            Height = 8;
-            BackColor = Color.FromArgb(39, 51, 45);
-            animationTimer.Tick += (_, _) =>
-            {
-                animationOffset += 2;
-                Invalidate();
-            };
-        }
-
-        public void SetProgress(int value, Color color, bool animate)
-        {
-            Value = Math.Clamp(value, 0, 100);
-            FillColor = color;
-            if (isAnimating != animate)
-            {
-                isAnimating = animate;
-                if (animate) animationTimer.Start();
-                else animationTimer.Stop();
-            }
-            Invalidate();
-        }
-
+        public int Value { get; set; }
+        public Color FillColor { get; set; } = Color.LimeGreen;
+        public ProgressPill() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true); Height = 8; BackColor = Color.FromArgb(39, 51, 45); }
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
@@ -516,25 +545,8 @@ public sealed class MainForm : Form
                 using var fill = Rounded(fillBounds, bounds.Height);
                 using var fillBrush = new LinearGradientBrush(fillBounds, ControlPaint.Light(FillColor), FillColor, LinearGradientMode.Vertical);
                 e.Graphics.FillPath(fillBrush, fill);
-                if (isAnimating)
-                {
-                    var state = e.Graphics.Save();
-                    e.Graphics.SetClip(fill);
-                    int shimmerWidth = Math.Min(14, fillBounds.Width);
-                    int shimmerPosition = animationOffset % (fillBounds.Width + shimmerWidth) - shimmerWidth;
-                    using var shimmer = new SolidBrush(Color.FromArgb(95, Color.White));
-                    e.Graphics.FillRectangle(shimmer, fillBounds.X + shimmerPosition, fillBounds.Y, shimmerWidth, fillBounds.Height);
-                    e.Graphics.Restore(state);
-                }
             }
         }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) animationTimer.Dispose();
-            base.Dispose(disposing);
-        }
-
         private static GraphicsPath Rounded(Rectangle r, int radius)
         {
             int d = Math.Max(2, Math.Min(radius, r.Height));
@@ -544,6 +556,20 @@ public sealed class MainForm : Form
             p.CloseFigure();
             return p;
         }
+    }
+
+    private sealed class PullRequest
+    {
+        public string RemoteHead { get; set; } = "";
+        public int IncomingCount { get; set; }
+        public string RemoteName { get; set; } = "origin";
+        public string Branch { get; set; } = "";
+    }
+
+    private sealed class PullResponse
+    {
+        public string RemoteHead { get; set; } = "";
+        public bool Approved { get; set; }
     }
 
     private sealed class WatcherConfig

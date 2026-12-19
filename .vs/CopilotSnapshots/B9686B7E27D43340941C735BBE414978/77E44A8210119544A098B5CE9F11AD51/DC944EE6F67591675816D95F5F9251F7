@@ -1,0 +1,71 @@
+﻿# SolidCraft Auto-Sync Tray App
+
+A small Windows notification-area companion for Git repositories. It watches a selected local repository and its subfolders, creates timestamped commits for file changes, and pushes those commits to the configured remote. It is intentionally **push-only**: it never fetches, pulls, merges, or rebases remote changes, including when the app or watcher starts. This keeps remote changes from being applied while you are actively editing local files.
+
+The app is a Windows Forms application targeting .NET 8. The PowerShell watcher is bundled with the app and runs hidden; no console window is left open.
+
+## Features
+
+- Dashboard with status LED, progress indicator, and a scrollable activity/test log showing up to 500 lines.
+- Branded application icon in the executable, window, and tray; closing the dashboard hides it in the tray.
+- Optional launch at Windows sign-in, starting directly in the tray.
+- Watches all tracked and non-ignored untracked files of every file type throughout the selected repository and its subfolders, waits for file activity to settle, and creates timestamped commits.
+- Pushes local commits to the configured `origin` remote. Failed pushes are retried; the app never automatically downloads or applies remote changes.
+- If GitHub has commits not present locally, Git rejects a push that cannot be fast-forwarded. The local commit is preserved and the log reports the push failure; synchronize or resolve the histories manually before trying again.
+- Files excluded by `.gitignore` or Git's global exclude rules are not included. Empty folders are not tracked by Git.
+- If changes are already staged before the watcher creates its commit, it skips the automatic commit rather than mixing your staged work into its own commit.
+- Uses the user's existing Git / Git Credential Manager authentication. No GitHub token or password is embedded or stored by the app.
+
+## Requirements
+
+- Windows 10 or later.
+- Git for Windows installed and available on `PATH`.
+- A local Git repository with an `origin` remote and a checked-out branch.
+- .NET 8 SDK and Visual Studio 2022 with the **.NET desktop development** workload to build from source.
+- Inno Setup 6 only if you want to build the installer.
+
+## Build
+
+Open `SolidCraftTrayApp.sln` in Visual Studio and build the `SolidCraftTrayApp` project using **Release**. Or run:
+
+```powershell
+dotnet build .\SolidCraftTrayApp\SolidCraftTrayApp.csproj --configuration Release
+```
+
+The app bundles `app.ico` and `Scripts\SolidCraft-AutoPush.ps1` into the output directory.
+
+## First launch
+
+1. Run `SolidCraftTrayApp.exe`.
+2. On first launch, choose your local Git repository using the setup prompt or Settings button.
+3. The app reads the repository's `origin` remote and current branch; it does not ask for a GitHub password or token.
+4. Click **Start** to watch all non-ignored files and push local commits (the app does not pull from GitHub). Enable **Start automatically when I sign in to Windows** to launch it in the tray at sign-in.
+5. Close the dashboard to hide it in the notification area. Double-click the tray icon to reopen it. Use **Exit** in the tray menu to stop the watcher and close the app.
+
+## Synchronisation behaviour
+
+- The watcher uses Git status to detect changes anywhere in the repository, waits for file activity to settle, then stages all non-ignored changes (`git add -A -- .`) regardless of file extension. This includes additions, edits, renames, and deletions. Git-ignored files and empty folders are not synchronized.
+- Changes already staged before the watcher commits are left untouched; the watcher skips its automatic commit until you commit or unstage them.
+- After creating a local commit, the watcher pushes it to the configured remote. It may also make an initial push of existing local commits when it starts. Failed pushes are retried without fetching remote history.
+- **The app never runs `git fetch`, `git pull`, `git merge`, or `git rebase`.** Opening the app and starting the watcher will not download or apply remote changes.
+- If the remote has commits that are missing locally, a push may be rejected as non-fast-forward. The app preserves local commits and reports the error in the activity log; reconcile the branch manually when you are ready.
+
+## Installer
+
+Install Inno Setup 6, then run from the project root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Build-Installer.ps1
+```
+
+The build script publishes a self-contained `win-x64` build and creates an installer under `artifacts\installer`. The installer is per-user and does not require administrator privileges.
+
+## Configuration and logs
+
+User data lives outside the installation directory under `%APPDATA%\SolidCraftAutoPush`:
+
+- `settings.json` — selected local repository, remote and branch.
+- `autopush.log` — watcher and synchronisation activity.
+- `stop.requested` — temporary stop signal.
+
+These files are machine/user-specific and must not be committed or distributed. Git authentication remains in the user's own Git Credential Manager / credential store.

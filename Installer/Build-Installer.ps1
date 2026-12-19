@@ -5,6 +5,12 @@ $project = Join-Path $repositoryRoot 'SolidCraftTrayApp\SolidCraftTrayApp.csproj
 $publishDirectory = Join-Path $repositoryRoot 'artifacts\publish\win-x64'
 $installerDirectory = Join-Path $repositoryRoot 'artifacts\installer'
 $definition = Join-Path $PSScriptRoot 'SolidCraftTrayApp.iss'
+$projectXml = [xml](Get-Content -LiteralPath $project -Raw)
+$versionNode = $projectXml.SelectSingleNode('/Project/PropertyGroup/Version')
+if (-not $versionNode -or [string]::IsNullOrWhiteSpace($versionNode.InnerText)) {
+    throw 'The application version is missing from SolidCraftTrayApp.csproj.'
+}
+$appVersion = $versionNode.InnerText.Trim()
 
 $compiler = Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue
 if ($compiler) {
@@ -28,9 +34,9 @@ if ($LASTEXITCODE -ne 0) {
 	throw "dotnet publish failed with exit code $LASTEXITCODE."
 }
 
-& $compilerPath $definition
+& $compilerPath "/DMyAppVersion=$appVersion" $definition
 if ($LASTEXITCODE -ne 0) {
 	throw "Inno Setup compilation failed with exit code $LASTEXITCODE."
 }
 
-Write-Host "Installer created in $installerDirectory"
+Write-Host "Installer created: $(Join-Path $installerDirectory "SolidCraftAutoSync-Setup-$appVersion.exe")"
