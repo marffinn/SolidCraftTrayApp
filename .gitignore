@@ -1,2 +1,7 @@
-/.vs
-/artifacts
+/.vs/
+/artifacts/
+
+# Build output and per-user IDE settings
+**/bin/
+**/obj/
+*.csproj.user
