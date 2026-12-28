@@ -8,8 +8,6 @@ $ErrorActionPreference = 'Stop'
 $AppDir = Split-Path -Parent $ConfigPath
 $LogPath = Join-Path $AppDir 'autopush.log'
 $StopPath = Join-Path $AppDir 'stop.requested'
-$PullAvailablePath = Join-Path $AppDir 'pull.available.json'
-$PullResponsePath = Join-Path $AppDir 'pull.response.json'
 $StableSeconds = 10
 $RemoteCheckSeconds = 60
 $TaskName = 'SolidCraft GitHub Auto-Push'
@@ -21,14 +19,20 @@ function Write-Log([string]$Message) {
     Add-Content -LiteralPath $LogPath -Value $line -Encoding UTF8
 }
 
-function Get-Git([string]$Repo, [string[]]$GitArgs) {
+function Get-Git([string]$Repo, [string[]]$GitArgs, [switch]$ReportPushProgress) {
     # Windows PowerShell 5.1 can turn native stderr into a terminating
     # PowerShell error when ErrorActionPreference is Stop. Temporarily use
     # Continue so Git's FULL stdout/stderr and exit code are captured reliably.
     $previousPreference = $ErrorActionPreference
     try {
         $ErrorActionPreference = 'Continue'
-        $output = @(& git -C $Repo @GitArgs 2>&1 | ForEach-Object { $_.ToString() })
+        $output = @(& git -C $Repo @GitArgs 2>&1 | ForEach-Object {
+            $line = $_.ToString()
+            if ($ReportPushProgress -and $line -match 'Writing objects:\s*(\d{1,3})%') {
+                Write-Log ('Push progress: {0}%' -f $matches[1])
+            }
+            $line
+        })
         $code = $LASTEXITCODE
     }
     finally {
@@ -45,7 +49,7 @@ function Save-Settings($Settings) {
 try {
     if (!(Test-Path $AppDir)) { New-Item -ItemType Directory -Path $AppDir -Force | Out-Null }
     if (Test-Path $StopPath) { Remove-Item -LiteralPath $StopPath -Force -ErrorAction SilentlyContinue }
-    Remove-Item -LiteralPath $PullAvailablePath,$PullResponsePath -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $AppDir 'pull.available.json'),(Join-Path $AppDir 'pull.response.json') -Force -ErrorAction SilentlyContinue
 
     $settings = $null
     if (Test-Path $ConfigPath) {
@@ -116,9 +120,34 @@ try {
     function Get-RepositoryStatus([string]$Path) {
         # Inspect the complete working tree, not just the paths currently
         # returned by ls-files (which may omit unusual or newly-created paths).
-        $r = Get-Git $Path @('status','--porcelain','--untracked-files=all')
+        $r = Get-Git $Path @('status','--porcelain=v1','-z','--untracked-files=all')
         if ($r.ExitCode -ne 0) { throw "Git status failed: $($r.Output)" }
-        return $r.Output.Trim()
+        return $r.Output
+    }
+
+    function Write-SyncFileList([string[]]$Paths) {
+        Write-Log 'Sync files begin'
+        foreach ($path in $Paths) {
+            $encodedPath = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($path))
+            Write-Log "Sync file: $encodedPath"
+        }
+    }
+
+    function Get-ChangedPaths([string]$Status) {
+        $paths = New-Object System.Collections.Generic.List[string]
+        $entries = @($Status -split "`0" | Where-Object { $_ })
+        for ($i = 0; $i -lt $entries.Count; $i++) {
+            $entry = $entries[$i]
+            if ($entry.Length -gt 3) {
+                $statusCode = $entry.Substring(0, 2)
+                $paths.Add($entry.Substring(3))
+                if ($statusCode -match '[RC]' -and $i + 1 -lt $entries.Count) {
+                    $i++
+                    $paths.Add($entries[$i])
+                }
+            }
+        }
+        return $paths.ToArray()
     }
 
     function Test-RepositoryFilesUnlocked([string]$Path) {
@@ -150,27 +179,24 @@ try {
             return $false
         }
 
+        $remoteRef = "$Remote/$Branch"
+        $changed = Get-Git $Path @('diff','--name-only',("${remoteRef}..HEAD"))
+        if ($script:lastSyncPaths.Count -gt 0) {
+            Write-SyncFileList $script:lastSyncPaths
+        } elseif ($changed.ExitCode -eq 0 -and $changed.Output) {
+            $syncPaths = @($changed.Output -split "`r?`n" | Where-Object { $_ })
+            Write-SyncFileList $syncPaths
+        }
         Write-Log "Pushing local commits to $Remote/$Branch..."
-        $push = Get-Git $Path @('push',$Remote,$Branch)
+        $push = Get-Git -Repo $Path -GitArgs @('push','--progress',$Remote,$Branch) -ReportPushProgress
         if ($push.ExitCode -eq 0) {
             Write-Log "Push successful: $Remote/$Branch"
+            $script:lastSyncPaths = @()
             return $true
         }
 
         Write-Log "Push failed (exit $($push.ExitCode)); local commits were not overwritten. $($push.Output)"
         return $false
-    }
-
-    function Write-PullAvailable([string]$RemoteHead,[int]$IncomingCount) {
-        $signal = [pscustomobject]@{
-            RemoteHead = $RemoteHead
-            IncomingCount = $IncomingCount
-            RemoteName = $remoteName
-            Branch = $branch
-        }
-        $temporaryPath = $PullAvailablePath + '.tmp'
-        $signal | ConvertTo-Json | Set-Content -LiteralPath $temporaryPath -Encoding UTF8
-        Move-Item -LiteralPath $temporaryPath -Destination $PullAvailablePath -Force
     }
 
     function Invoke-RemoteCheck([string]$Path,[string]$Remote,[string]$Branch) {
@@ -195,26 +221,25 @@ try {
         if ($parts.Count -lt 2) { throw "Unexpected Git history comparison result: $($counts.Output)" }
         $incomingCount = [int]$parts[1]
         if ($incomingCount -eq 0) {
-            if ($script:pendingPullHead) {
-                Remove-Item -LiteralPath $PullAvailablePath -Force -ErrorAction SilentlyContinue
-                $script:pendingPullHead = $null
-            }
+            $script:lastAutomaticPullHead = $null
             Write-Log 'GitHub check complete; no incoming commits.'
             return $true
         }
 
-        if ($head.Output.Trim() -ne $script:pendingPullHead -and $head.Output.Trim() -ne $script:declinedPullHead) {
-            $script:pendingPullHead = $head.Output.Trim()
-            Write-PullAvailable $script:pendingPullHead $incomingCount
-            Write-Log "Remote updates available: $incomingCount commit(s). Waiting for your approval before pulling."
+        $remoteHead = $head.Output.Trim()
+        if ($remoteHead -ne $script:lastAutomaticPullHead) {
+            Write-Log "Remote updates available: $incomingCount commit(s). Attempting a safe fast-forward automatically."
+            $pullResult = Invoke-AutomaticPull $Path $Remote $Branch $remoteHead
+            if ($pullResult -in @('pulled','failed')) { $script:lastAutomaticPullHead = $remoteHead }
+            elseif ($pullResult -eq 'stale') { $script:lastAutomaticPullHead = $null }
         }
         return $true
     }
 
-    function Invoke-ApprovedPull([string]$Path,[string]$Remote,[string]$Branch,[string]$RemoteHead) {
+    function Invoke-AutomaticPull([string]$Path,[string]$Remote,[string]$Branch,[string]$RemoteHead) {
         $fetch = Get-Git $Path @('fetch',$Remote,("+refs/heads/${Branch}:refs/remotes/${Remote}/${Branch}"))
         if ($fetch.ExitCode -ne 0) {
-            Write-Log "Could not verify approved GitHub updates: $($fetch.Output)"
+            Write-Log "Could not verify GitHub updates before fast-forward: $($fetch.Output)"
             return 'retry'
         }
         $remoteRef = "$Remote/$Branch"
@@ -224,31 +249,22 @@ try {
             return 'retry'
         }
         if ($currentRemoteHead.Output.Trim() -ne $RemoteHead) {
-            $counts = Get-Git $Path @('rev-list','--left-right','--count',"HEAD...$remoteRef")
-            $parts = @($counts.Output.Trim() -split '\s+')
-            $script:pendingPullHead = $currentRemoteHead.Output.Trim()
-            Write-PullAvailable $script:pendingPullHead ([int]$parts[1])
-            Write-Log 'GitHub changed since your approval. Please review the updated pull request.'
+            Write-Log 'GitHub changed during the update check; the latest remote state will be checked again shortly.'
             return 'stale'
         }
         if (-not (Test-RepositoryIdle $Path $script:lastRepositoryChangeAt $script:lastSnapshot)) {
-            Write-Log 'Approved pull deferred because repository files are no longer idle.'
+            Write-Log 'Automatic fast-forward deferred because repository files are no longer idle.'
             return 'wait'
         }
 
-        Write-Log "Pulling approved updates from $Remote/$Branch..."
+        Write-Log "Automatically fast-forwarding from $Remote/$Branch..."
         $pull = Get-Git $Path @('merge','--ff-only',$RemoteHead)
         if ($pull.ExitCode -ne 0) {
-            Write-Log "Fast-forward pull could not be applied safely; local work was not overwritten. Resolve the branch history manually. $($pull.Output)"
-            $script:declinedPullHead = $RemoteHead
-            Remove-Item -LiteralPath $PullAvailablePath -Force -ErrorAction SilentlyContinue
+            Write-Log "Fast-forward could not be applied safely; local work was not overwritten. Resolve the branch history manually. $($pull.Output)"
             return 'failed'
         }
 
-        Write-Log "Pull successful: received approved updates from $Remote/$Branch."
-        Remove-Item -LiteralPath $PullAvailablePath -Force -ErrorAction SilentlyContinue
-        $script:pendingPullHead = $null
-        $script:declinedPullHead = $null
+        Write-Log "Pull successful: automatically received updates from $Remote/$Branch."
         $script:lastSnapshot = Get-RepositorySnapshot $Path
         $script:lastRepositoryChangeAt = Get-Date
         return 'pulled'
@@ -256,6 +272,7 @@ try {
 
     $lastSnapshot = Get-RepositorySnapshot $repo
     $lastRepositoryChangeAt = Get-Date
+    $script:lastSyncPaths = @()
     $pendingSince = $null
     $initialRepoStatus = Get-RepositoryStatus $repo
     if (![string]::IsNullOrWhiteSpace($initialRepoStatus)) {
@@ -264,10 +281,8 @@ try {
     }
     $pushRetryAt = (Get-Date).AddSeconds(8)
     $nextRemoteCheck = (Get-Date).AddSeconds(8)
-    $approvedPullRetryAt = [datetime]::MinValue
-    $pendingPullHead = $null
-    $declinedPullHead = $null
-    Write-Log 'SolidCraft GitHub auto-sync started. Incoming updates are only applied after your approval.'
+    $lastAutomaticPullHead = $null
+    Write-Log 'SolidCraft GitHub auto-sync started. Safe fast-forward updates are applied automatically when the repository is idle.'
     Write-Log "Repository: $repo"
     Write-Log "Branch: $branch"
     Write-Log "Remote: $actualUrl"
@@ -298,12 +313,15 @@ try {
                 } elseif ($staged.ExitCode -gt 1) {
                     Write-Log "Could not inspect staged changes: $($staged.Output)"
                 } else {
+                    $script:lastSyncPaths = @(Get-ChangedPaths $status)
+                    Write-SyncFileList $script:lastSyncPaths
                     $add = Get-Git $repo @('add','-A','--','.')
                     if ($add.ExitCode -ne 0) { Write-Log "Staging failed: $($add.Output)" }
                     else {
                         $commit = Get-Git $repo @('commit','-m',('Update repository files - ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')))
                         if ($commit.ExitCode -eq 0) {
                             Write-Log 'Committed repository file changes.'
+                            $lastSnapshot = Get-RepositorySnapshot $repo
                             Write-Log 'Waiting for the repository to remain idle before pushing.'
                             $pushRetryAt = (Get-Date).AddSeconds(1)
                         } elseif ($commit.Output -match 'nothing to commit') {
@@ -335,41 +353,6 @@ try {
             }
         }
 
-        if (Test-Path -LiteralPath $PullResponsePath) {
-            try {
-                $response = Get-Content -LiteralPath $PullResponsePath -Raw | ConvertFrom-Json
-                if ($response.RemoteHead -and $response.RemoteHead -eq $pendingPullHead) {
-                    if ($response.Approved -eq $true) {
-                        if ((Test-RepositoryIdle $repo $lastRepositoryChangeAt $lastSnapshot) -and (Get-Date) -ge $approvedPullRetryAt) {
-                            $pullResult = Invoke-ApprovedPull $repo $remoteName $branch ([string]$response.RemoteHead)
-                            if ($pullResult -eq 'pulled') {
-                                $pendingSince = $null
-                                $pushRetryAt = $null
-                                $nextRemoteCheck = (Get-Date).AddSeconds($RemoteCheckSeconds)
-                                $approvedPullRetryAt = [datetime]::MinValue
-                                Remove-Item -LiteralPath $PullResponsePath -Force -ErrorAction SilentlyContinue
-                            } elseif ($pullResult -in @('stale','failed')) {
-                                $approvedPullRetryAt = [datetime]::MinValue
-                                Remove-Item -LiteralPath $PullResponsePath -Force -ErrorAction SilentlyContinue
-                            } else {
-                                $approvedPullRetryAt = (Get-Date).AddSeconds(30)
-                            }
-                        }
-                    } else {
-                        Write-Log 'Pull declined by user; no remote files were applied.'
-                        $declinedPullHead = [string]$response.RemoteHead
-                        $pendingPullHead = $null
-                        Remove-Item -LiteralPath $PullAvailablePath,$PullResponsePath -Force -ErrorAction SilentlyContinue
-                    }
-                } else {
-                    Remove-Item -LiteralPath $PullResponsePath -Force -ErrorAction SilentlyContinue
-                }
-            }
-            catch {
-                Write-Log "Could not read the user's pull response: $($_.Exception.Message)"
-                Remove-Item -LiteralPath $PullResponsePath -Force -ErrorAction SilentlyContinue
-            }
-        }
     }
     Write-Log 'Auto-push stopped.'
 } catch {

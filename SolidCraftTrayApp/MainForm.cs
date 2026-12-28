@@ -2,7 +2,6 @@ using Microsoft.Win32;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Runtime.InteropServices;
 
 namespace SolidCraftTrayApp;
@@ -11,12 +10,9 @@ public sealed class MainForm : Form
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "SolidCraftTrayApp";
-    private const int MaxLogLines = 500;
     private readonly string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SolidCraftAutoPush");
     private readonly string configPath;
     private readonly string logPath;
-    private readonly string pullAvailablePath;
-    private readonly string pullResponsePath;
     private readonly string scriptPath;
     private readonly bool startInTray;
     private readonly System.Windows.Forms.Timer refreshTimer = new() { Interval = 800 };
@@ -29,15 +25,13 @@ public sealed class MainForm : Form
     private readonly Label repoLabel = new();
     private readonly Label branchLabel = new();
     private readonly Label remoteLabel = new();
-    private readonly RichTextBox logView = new();
+    private readonly ListBox syncFiles = new();
     private readonly Button startButton = new();
     private readonly Button stopButton = new();
     private readonly Button configureButton = new();
     private readonly CheckBox startupCheck = new();
-    private readonly List<string> displayedLines = new();
     private Process? watcher;
     private string? lastLogText;
-    private string? lastPromptedPullHead;
     private string currentState = "Stopped";
     private Color ledColor = Color.DimGray;
     private bool allowClose;
@@ -49,8 +43,6 @@ public sealed class MainForm : Form
         startInTray = background;
         configPath = Path.Combine(appData, "settings.json");
         logPath = Path.Combine(appData, "autopush.log");
-        pullAvailablePath = Path.Combine(appData, "pull.available.json");
-        pullResponsePath = Path.Combine(appData, "pull.response.json");
         scriptPath = Path.Combine(AppContext.BaseDirectory, "Scripts", "SolidCraft-AutoPush.ps1");
         Directory.CreateDirectory(appData);
         BuildWindow();
@@ -70,8 +62,8 @@ public sealed class MainForm : Form
         FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = false;
         MinimizeBox = true;
-        ClientSize = new Size(520, 390);
-        MinimumSize = new Size(500, 350);
+        ClientSize = new Size(520, 370);
+        MinimumSize = new Size(500, 340);
         BackColor = Color.FromArgb(13, 18, 16);
         ForeColor = Color.FromArgb(225, 235, 230);
         Font = new Font("Segoe UI", 8.5f);
@@ -125,20 +117,22 @@ public sealed class MainForm : Form
         progress.Margin = new Padding(1, 3, 1, 1);
         root.Controls.Add(progress, 0, 2);
 
-        var logHeader = new Label
+        var filesHeader = new Label
         {
-            Text = "ACTIVITY LOG  /  TEST OUTPUT", Dock = DockStyle.Fill, AutoSize = false,
+            Text = "FILES IN THIS SYNC", Dock = DockStyle.Fill, AutoSize = false,
             ForeColor = Color.FromArgb(145, 174, 157), Font = new Font("Segoe UI Semibold", 7.5f, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleLeft
         };
-        root.Controls.Add(logHeader, 0, 3);
+        root.Controls.Add(filesHeader, 0, 3);
 
-        logView.Dock = DockStyle.Fill; logView.ReadOnly = true;
-        logView.BackColor = Color.FromArgb(17, 24, 21); logView.ForeColor = Color.FromArgb(170, 197, 180);
-        logView.BorderStyle = BorderStyle.FixedSingle; logView.Font = new Font("Consolas", 8.5f);
-        logView.DetectUrls = false; logView.ScrollBars = RichTextBoxScrollBars.Vertical;
-        logView.Multiline = true; logView.WordWrap = false;
-        root.Controls.Add(logView, 0, 4);
+        syncFiles.Dock = DockStyle.Fill;
+        syncFiles.BackColor = Color.FromArgb(17, 24, 21);
+        syncFiles.ForeColor = Color.FromArgb(170, 197, 180);
+        syncFiles.BorderStyle = BorderStyle.FixedSingle;
+        syncFiles.HorizontalScrollbar = true;
+        syncFiles.IntegralHeight = false;
+        syncFiles.Font = new Font("Consolas", 8.5f);
+        root.Controls.Add(syncFiles, 0, 4);
 
         startupCheck.Text = "Start automatically when I sign in to Windows";
         startupCheck.AutoSize = true;
@@ -317,6 +311,8 @@ public sealed class MainForm : Form
                 }
                 catch (InvalidOperationException) { }
             };
+            lastLogText = File.Exists(logPath) ? File.ReadAllText(logPath) : null;
+            syncFiles.Items.Clear();
             watcher.Start();
             SetState("Starting", "Launching hidden PowerShell watcher…", Color.Gold);
             UpdateButtons();
@@ -348,113 +344,61 @@ public sealed class MainForm : Form
                 {
                     bool logWasReplaced = lastLogText is null || !content.StartsWith(lastLogText, StringComparison.Ordinal);
                     string addedText = logWasReplaced ? content : content[lastLogText!.Length..];
-                    var lines = addedText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
                     lastLogText = content;
-                    if (logWasReplaced)
-                    {
-                        displayedLines.Clear();
-                        logView.Clear();
-                        AppendLogLines(content.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries).TakeLast(MaxLogLines));
-                    }
-                    else
-                    {
-                        AppendLogLines(lines);
-                    }
-                    foreach (var line in lines) InterpretLogLine(line);
+                    foreach (var line in addedText.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+                        InterpretLogLine(line);
                 }
             }
             catch { }
         }
         if (watcher is { HasExited: false } && currentState is "Starting" or "Stopped") SetState("Monitoring", "Watching all non-ignored files; waiting for idle before sync", Color.LimeGreen);
         if (watcher is { HasExited: false } && currentState is "Push complete" or "Pull complete" && DateTime.UtcNow - stateChangedAt > TimeSpan.FromSeconds(5))
-            SetState("Monitoring", "Watching files; incoming GitHub changes require your approval", Color.LimeGreen);
-        CheckForPullApproval();
+            SetState("Monitoring", "Watching files; changes sync automatically when the repository is idle", Color.LimeGreen);
         UpdateButtons();
-    }
-
-    private void AppendLogLines(IEnumerable<string> lines)
-    {
-        foreach (var line in lines)
-        {
-            displayedLines.Add(line);
-            logView.AppendText(line + Environment.NewLine);
-            if (displayedLines.Count > MaxLogLines)
-            {
-                displayedLines.RemoveAt(0);
-                logView.Lines = displayedLines.ToArray();
-            }
-        }
-        logView.SelectionStart = logView.TextLength;
-        logView.ScrollToCaret();
-    }
-
-    private void CheckForPullApproval()
-    {
-        if (watcher is not { HasExited: false } || !File.Exists(pullAvailablePath)) return;
-
-        PullRequest? request;
-        try
-        {
-            request = JsonSerializer.Deserialize<PullRequest>(File.ReadAllText(pullAvailablePath));
-        }
-        catch (IOException)
-        {
-            return;
-        }
-        catch (JsonException ex)
-        {
-            SetState("Pull request error", ex.Message, Color.OrangeRed);
-            return;
-        }
-
-        if (request is null || string.IsNullOrWhiteSpace(request.RemoteHead) || request.RemoteHead == lastPromptedPullHead) return;
-
-        if (!Visible) ShowWindow();
-        var answer = MessageBox.Show(
-            this,
-            $"GitHub has {request.IncomingCount} incoming commit(s) for {request.RemoteName}/{request.Branch}.\n\nPull these changes into the local repository now? The pull will only proceed when files are idle and Git can apply it as a fast-forward.",
-            "Incoming GitHub changes",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Question);
-
-        try
-        {
-            string temporaryPath = pullResponsePath + ".tmp";
-            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(new PullResponse
-            {
-                RemoteHead = request.RemoteHead,
-                Approved = answer == DialogResult.Yes
-            }));
-            File.Move(temporaryPath, pullResponsePath, true);
-            lastPromptedPullHead = request.RemoteHead;
-            SetState(answer == DialogResult.Yes ? "Pull approved" : "Pull declined",
-                answer == DialogResult.Yes ? "Waiting for a safe, idle fast-forward" : "No GitHub changes were applied",
-                answer == DialogResult.Yes ? Color.DeepSkyBlue : Color.DimGray);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            MessageBox.Show(this, "Could not save your pull decision. No remote changes were applied.\n\n" + ex.Message,
-                "Pull decision", MessageBoxButtons.OK, MessageBoxIcon.Error);
-        }
     }
 
     private void InterpretLogLine(string line)
     {
         string s = line.ToLowerInvariant();
         string message = line.Contains(']') ? line[(line.IndexOf(']') + 1)..].Trim() : line;
-        if (s.Contains("pull successful")) SetState("Pull complete", message, Color.LimeGreen);
-        else if (s.Contains("pull declined by user")) SetState("Pull declined", message, Color.DimGray);
+        if (s.Contains("sync files begin"))
+        {
+            syncFiles.Items.Clear();
+        }
+        else if (s.Contains("sync file: "))
+        {
+            string encodedPath = message[(message.IndexOf("sync file: ", StringComparison.OrdinalIgnoreCase) + "sync file: ".Length)..];
+            try
+            {
+                string path = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encodedPath));
+                if (!syncFiles.Items.Contains(path)) syncFiles.Items.Add(path);
+            }
+            catch (FormatException) { }
+        }
+        else if (s.Contains("push progress: ") && System.Text.RegularExpressions.Regex.Match(message, @"push progress: (\d{1,3})%", System.Text.RegularExpressions.RegexOptions.IgnoreCase) is { Success: true } progressMatch)
+        {
+            string percentage = progressMatch.Groups[1].Value;
+            if (currentState != "Pushing to GitHub") SetState("Pushing to GitHub", $"Uploading to GitHub: {percentage}%", Color.DeepSkyBlue);
+            else detailLabel.Text = $"Uploading to GitHub: {percentage}%";
+            progress.Value = Math.Clamp(int.Parse(percentage), 0, 100);
+            progress.Invalidate();
+        }
+        else if (s.Contains("pull successful")) SetState("Pull complete", message, Color.LimeGreen);
         else if (s.Contains("pull could not be applied safely")) SetState("Pull needs attention", message, Color.Orange);
-        else if (s.Contains("pulling approved updates")) SetState("Pulling from GitHub", message, Color.DeepSkyBlue);
+        else if (s.Contains("automatically fast-forwarding") || s.Contains("pulling updates automatically")) SetState("Pulling from GitHub", message, Color.DeepSkyBlue);
         else if (s.Contains("push successful")) SetState("Push complete", message, Color.LimeGreen);
         else if (s.Contains("push attempt") || s.Contains("push failed") || s.Contains("error:")) SetState("Push error", message, Color.OrangeRed);
         else if (s.Contains("pushing commit") || s.Contains("pushing local commits")) SetState("Pushing to GitHub", message, Color.DeepSkyBlue);
         else if (s.Contains("diverged") || s.Contains("attention") || s.Contains("deferred") || s.Contains("staging failed") || s.Contains("commit failed") || s.Contains("skipped automatic")) SetState("Attention needed", message, Color.Orange);
-        else if (s.Contains("repository file change detected")) SetState("Change detected", "Repository file changed; waiting for file activity to settle", Color.Gold);
+        else if (s.Contains("repository file change detected"))
+        {
+            syncFiles.Items.Clear();
+            SetState("Change detected", "Repository file changed; waiting for file activity to settle", Color.Gold);
+        }
         else if (s.Contains("committed repository")) SetState("Commit created", "Local commit created — preparing GitHub push", Color.DeepSkyBlue);
-        else if (s.Contains("remote updates available")) SetState("Pull approval required", message, Color.Gold);
-        else if (s.Contains("watching all non-ignored files")) SetState("Monitoring", "Watching all non-ignored repository files; remote pulls are disabled", Color.LimeGreen);
-        else if (s.Contains("auto-push started")) SetState("Starting", "Starting local file monitoring (push only)", Color.Gold);
+        else if (s.Contains("remote updates available")) SetState("Pulling from GitHub", message, Color.DeepSkyBlue);
+        else if (s.Contains("watching all non-ignored files")) SetState("Monitoring", "Watching all non-ignored repository files; sync and safe fast-forwards are automatic", Color.LimeGreen);
+        else if (s.Contains("auto-push started")) SetState("Starting", "Starting local file monitoring", Color.Gold);
         else if (s.Contains("auto-push stopped")) SetState("Stopped", "Auto-push watcher stopped", Color.DimGray);
     }
 
@@ -463,11 +407,12 @@ public sealed class MainForm : Form
         currentState = state; stateChangedAt = DateTime.UtcNow; ledColor = color; led.Invalidate(); statusLabel.Text = state.ToUpperInvariant(); detailLabel.Text = detail;
         progress.Value = state switch
         {
-            "Change detected" => 22, "Commit created" => 48, "Pushing to GitHub" => 78,
-            "Pulling from GitHub" => 78, "Push complete" => 100, "Pull complete" => 100,
-            "Monitoring" => 0, "Starting" => 12, _ => 0
+            "Pushing to GitHub" => 0, "Pulling from GitHub" => 60,
+            "Push complete" => 100, "Pull complete" => 100,
+            _ => 0
         };
         progress.FillColor = color;
+        progress.Invalidate();
         tray.Text = "SolidCraft: " + state;
         var old = tray.Icon; tray.Icon = CreateTrayIcon(color); old?.Dispose();
     }
@@ -556,20 +501,6 @@ public sealed class MainForm : Form
             p.CloseFigure();
             return p;
         }
-    }
-
-    private sealed class PullRequest
-    {
-        public string RemoteHead { get; set; } = "";
-        public int IncomingCount { get; set; }
-        public string RemoteName { get; set; } = "origin";
-        public string Branch { get; set; } = "";
-    }
-
-    private sealed class PullResponse
-    {
-        public string RemoteHead { get; set; } = "";
-        public bool Approved { get; set; }
     }
 
     private sealed class WatcherConfig
